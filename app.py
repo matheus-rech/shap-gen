@@ -59,8 +59,8 @@ with st.sidebar:
         5. Download visualizations
     """)
     
-    # Data loading options
-    st.subheader("Data Options")
+# Data loading options
+
     
 with st.sidebar:
     st.subheader("Data Options")
@@ -132,26 +132,37 @@ def validate_file_size(file):
     if file.size > MAX_FILE_SIZE:
         raise ValueError(f"File size exceeds {MAX_FILE_SIZE/1024/1024}MB limit")
 
-def check_data_loaded():
-    """Check if the data is loaded; if not, stop the execution."""
-    if st.session_state.get('data') is None:
-        st.info("Please upload a file or generate synthetic data to begin.")
-        st.stop()
+# Existing file uploader logic
+uploaded_file = st.file_uploader(
+    "Upload your dataset (CSV or Excel)", 
+    type=['csv', 'xlsx'],
+    help="Upload a CSV or Excel file containing your feature data"
+)
 
-# If a file is uploaded, process it
 if uploaded_file is not None:
     try:
         validate_file_size(uploaded_file)
         df = validate_file(uploaded_file)
         st.session_state['data'] = df
         st.session_state['filename'] = uploaded_file.name
-        
-        check_data_loaded()
-        df = st.session_state['data']
+        st.success(f"File '{uploaded_file.name}' loaded successfully!")
+    except Exception as e:
+        st.error(f"Error processing uploaded file: {str(e)}")
+
+# **New** universal data preview logic:
+if st.session_state.get('data') is not None:
+    st.subheader("Data Preview")
+    st.dataframe(st.session_state['data'].head(), use_container_width=True)
+else:
+    st.info("Please upload a file or generate synthetic data to begin.")
+
+    
         
         # Display a preview of the data
-        st.subheader("Data Preview")
-        st.dataframe(df.head(), use_container_width=True)
+if st.session_state.get('data') is not None:
+    df = st.session_state['data']    
+    st.subheader("Data Preview")
+    st.dataframe(df.head(), use_container_width=True)
         
         # Create two tabs: one for SHAP Plot and one for Feature Importance
         viz_tabs = st.tabs(["SHAP Plot", "Feature Importance"])
