@@ -62,12 +62,16 @@ with st.sidebar:
     # Data loading options
     st.subheader("Data Options")
     
-    # Option to load sample data
+with st.sidebar:
+    st.subheader("Data Options")
+
+    # Button to load sample dataset
     if st.button("Load Sample Data"):
         try:
             df = pd.read_csv("sample_data.csv")
             st.session_state['data'] = df
             st.session_state['filename'] = "sample_data.csv"
+            st.success("Sample data loaded successfully!")
         except FileNotFoundError:
             st.error("Sample data file not found. Please make sure 'sample_data.csv' exists in the project directory.")
         except pd.errors.EmptyDataError:
@@ -80,7 +84,7 @@ with st.sidebar:
     st.markdown("""
         Create a synthetic dataset with:
         - Features from different distributions
-        - Mix of linear and non-linear relationships
+        - A mix of linear and non-linear relationships
         - Realistic noise in the target variable
     """)
     
@@ -130,7 +134,7 @@ def validate_file_size(file):
 
 def check_data_loaded():
     """Check if the data is loaded; if not, stop the execution."""
-    if st.session_state['data'] is None:
+    if st.session_state.get('data') is None:
         st.info("Please upload a file or generate synthetic data to begin.")
         st.stop()
 
