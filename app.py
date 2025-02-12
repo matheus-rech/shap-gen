@@ -1,4 +1,4 @@
-import streamlit as st
+import pandas as pd
 import numpy as np    
 import shap    
 import plotly.graph_objects as go    
@@ -503,7 +503,7 @@ if uploaded_file is not None:
                                 max_display=max_display,
                                 plot_size=(plot_size * 8, plot_size * 12),
                                 feature_labels=feature_labels,
-                                plot_type=shap_plot_type  # Add this parameter
+                                plot_type=shap_plot_type
                             )
                             
                             # Display plot
@@ -581,7 +581,8 @@ if uploaded_file is not None:
                 
                 color_scheme = st.selectbox(
                     "Color Scheme",
-                    ["blues", "greens", "reds", "purples", "oranges"], help="Choose the color scheme for the bar chart"
+                    ["blues", "greens", "reds", "purples", "oranges"],
+                    help="Choose the color scheme for the bar chart"
                 )
 
             # Generate feature importance
