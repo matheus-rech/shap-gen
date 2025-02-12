@@ -44,7 +44,7 @@ def create_shap_plot(
     feature_labels: Optional[Dict[str, str]] = None
 ) -> go.Figure:
     """Create an interactive SHAP plot using Plotly."""
-    # Assign the non-hashed value to a local variable for further processing.
+    # Use a local variable for further processing
     shap_values = _shap_values
 
     # Validate inputs
@@ -111,7 +111,7 @@ def create_shap_plot(
             showlegend=False
         ))
     
-    # Perform a single garbage collection after processing all traces
+    # Perform garbage collection once after processing all traces
     gc.collect()
     
     # Update layout settings for the figure
@@ -147,6 +147,7 @@ def create_shap_plot(
     fig.update_yaxes(showgrid=False)
     
     return fig
+
 
 
 def create_native_shap_plot(
