@@ -15,6 +15,8 @@ import streamlit as st
 import pickle
 import joblib
 from joblib import Parallel, delayed
+import gc
+import pkg_resources
 
 def handle_model_error(func):
     """Decorator for handling model errors."""
@@ -26,21 +28,24 @@ def handle_model_error(func):
             st.stop()
     return wrapper
 
-@st.cache_data(ttl=3600)  # Cache for 1 hour
+@st.cache_data(ttl=3600)
 def load_and_preprocess_data(file):
     """Cache data loading and preprocessing."""
     return validate_file(file)
 
 @st.cache_resource
-def get_explainer(model, X):
-    """Cache SHAP explainer creation."""
-    if hasattr(model, 'estimators_'):
-        return shap.TreeExplainer(model)
-    elif hasattr(model, 'coef_'):
-        return shap.LinearExplainer(model, X)
+def get_explainer(_model, X):
+    """
+    Cache SHAP explainer creation.
+    The model argument is renamed to _model to avoid hashing issues.
+    """
+    if hasattr(_model, 'estimators_'):
+        return shap.TreeExplainer(_model)
+    elif hasattr(_model, 'coef_'):
+        return shap.LinearExplainer(_model, X)
     else:
         background = shap.kmeans(X, 10)
-        return shap.KernelExplainer(model.predict, background)
+        return shap.KernelExplainer(_model.predict, background)
 
 def cluster_features_fn(shap_values: np.ndarray, n_clusters: int = 3) -> np.ndarray:
     """Cluster features based on their SHAP value patterns."""
@@ -112,37 +117,27 @@ def calculate_shap_values(
     else:
         X_sample = X.copy()
     
-    # Add progress bar
     progress_bar = st.progress(0)
     status_text = st.empty()
     
     try:
-        # Update progress
         progress_bar.progress(0.2)
         status_text.text("Training model...")
-        
-        # Model training
         model.fit(X, y)
         
         progress_bar.progress(0.5)
         status_text.text("Calculating SHAP values...")
-        
-        # Get cached explainer
         explainer = get_explainer(model, X)
         
-        # Process data in chunks with caching
-        if len(X) > chunk_size:
+        # Process data in chunks if necessary
+        if len(X_sample) > chunk_size:
             chunks = np.array_split(X_sample, len(X_sample) // chunk_size + 1)
-            
             if use_parallel:
-                # Parallel processing with joblib
                 shap_values_list = Parallel(n_jobs=-1)(
                     delayed(process_data_chunk)(chunk, explainer) for chunk in chunks
                 )
             else:
-                # Sequential processing with caching
                 shap_values_list = [process_data_chunk(chunk, explainer) for chunk in chunks]
-            
             shap_values = np.concatenate(shap_values_list)
         else:
             shap_values = explainer(X_sample)
@@ -155,7 +150,6 @@ def calculate_shap_values(
             if isinstance(shap_values, list):
                 shap_values = shap_values[1]  # For binary classification
             elif shap_values.values.ndim > 2:
-                # For multiclass, select the class with the highest probability
                 class_idx = np.argmax(model.predict_proba(X_sample), axis=1)
                 shap_values = shap.Explanation(
                     values=np.array([shap_values.values[i, :, class_idx[i]] for i in range(len(X_sample))]),
@@ -163,14 +157,9 @@ def calculate_shap_values(
                     data=shap_values.data,
                     feature_names=shap_values.feature_names
                 )
-        
-        # Optional: compute standard deviation (disabled by default)
         std_vals = None
-        
         return shap_values, std_vals
-    
     finally:
-        # Clean up
         progress_bar.empty()
         status_text.empty()
 
@@ -202,46 +191,37 @@ def create_shap_plot(
     simplified: bool = False
 ) -> go.Figure:
     """Create an interactive SHAP plot using Plotly."""
-    # Validate inputs
     if height <= 0 or width <= 0:
         raise ValueError("Plot dimensions must be positive")
     if marker_size <= 0:
         raise ValueError("Marker size must be positive")
     
     # Use custom labels if provided
-    feature_names = [feature_labels.get(col, col) for col in X_sample.columns] if feature_labels else X_sample.columns.tolist()
+    if feature_labels:
+        feature_names = [feature_labels.get(col, col) for col in X_sample.columns]
+    else:
+        feature_names = X_sample.columns.tolist()
     
-    # Handle feature clustering
+    # Handle feature clustering or sorting by importance
     if cluster_features:
         cluster_labels = cluster_features_fn(shap_values.values, n_clusters)
-        # Reorder features based on clusters
         sorted_indices = np.argsort(cluster_labels)
-        shap_values = shap.Explanation(
-            values=shap_values.values[:, sorted_indices],
-            base_values=shap_values.base_values,
-            data=shap_values.data,
-            feature_names=[feature_names[i] for i in sorted_indices]
-        )
-        feature_names = [feature_names[i] for i in sorted_indices]
     else:
         feature_importance = np.abs(shap_values.values).mean(0)
         sorted_indices = np.argsort(feature_importance)
-        shap_values = shap.Explanation(
-            values=shap_values.values[:, sorted_indices],
-            base_values=shap_values.base_values,
-            data=shap_values.data,
-            feature_names=[feature_names[i] for i in sorted_indices]
-        )
-        feature_names = [feature_names[i] for i in sorted_indices]
     
-    # Create figure
+    # Reorder shap_values and feature names
+    shap_values = shap.Explanation(
+        values=shap_values.values[:, sorted_indices],
+        base_values=shap_values.base_values,
+        data=shap_values.data,
+        feature_names=[feature_names[i] for i in sorted_indices]
+    )
+    feature_names = [feature_names[i] for i in sorted_indices]
+    
     fig = go.Figure()
-    
-    # Add scatter plots for each feature
     for idx, feature in enumerate(feature_names):
         shap_vals = shap_values.values[:, idx]
-        
-        # Prepare error bars for confidence intervals
         error_x = None
         if show_confidence and std_vals is not None:
             error_x = {
@@ -250,12 +230,10 @@ def create_shap_plot(
                 'visible': True,
                 'color': 'rgba(0,0,0,0.3)'
             }
-        
-        # Set colors
-        marker_color = shap_vals
         if custom_colors:
             marker_color = [custom_colors['positive'] if v > 0 else custom_colors['negative'] for v in shap_vals]
-        
+        else:
+            marker_color = shap_vals
         fig.add_trace(go.Scatter(
             x=shap_vals,
             y=[feature] * len(shap_vals),
@@ -273,7 +251,6 @@ def create_shap_plot(
             showlegend=False
         ))
     
-    # Update layout
     layout_args = {
         'title': title,
         'height': height,
@@ -283,13 +260,10 @@ def create_shap_plot(
         'showlegend': show_legend,
         'margin': dict(l=100, r=100, t=50, b=50)
     }
-    
     if font_sizes:
         layout_args['font'] = font_sizes
-    
     fig.update_layout(**layout_args)
     
-    # Update axes
     xaxis_args = {
         'showgrid': show_grid,
         'gridwidth': grid_style.get('width', 1) if grid_style else 1,
@@ -298,69 +272,47 @@ def create_shap_plot(
         'zerolinewidth': 1,
         'zerolinecolor': 'black'
     }
-    
     if grid_style and 'style' in grid_style:
         xaxis_args['griddash'] = grid_style['style']
-    
     if zoom_level:
         xaxis_args['range'] = [-zoom_level, zoom_level]
-    
     if axis_config:
         xaxis_args.update(axis_config)
-    
     fig.update_xaxes(**xaxis_args)
     fig.update_yaxes(showgrid=False)
     
     if simplified:
-        # Create simpler version with fewer features
         feature_importance = np.abs(shap_values.values).mean(0)
-        top_features_idx = np.argsort(feature_importance)[-10:]  # Show only top 10 features
-        
+        top_features_idx = np.argsort(feature_importance)[-10:]
         shap_values = shap.Explanation(
             values=shap_values.values[:, top_features_idx],
             base_values=shap_values.base_values,
             data=shap_values.data[:, top_features_idx],
             feature_names=[feature_names[i] for i in top_features_idx]
         )
-    
-    # Clear memory after each feature
-    import gc
-    for idx, feature in enumerate(feature_names):
-        # ... plot creation code ...
-        gc.collect()  # Force garbage collection
-    
+    gc.collect()
     return fig
 
 @st.cache_data(ttl=3600)
 def validate_file(uploaded_file) -> pd.DataFrame:
     """Validate and load the uploaded file."""
     try:
-        # Check file type
         if not uploaded_file.name.lower().endswith(('.csv', '.xlsx')):
             raise ValueError("Unsupported file type. Please upload CSV or Excel files.")
-        
-        # Load file
         if uploaded_file.name.endswith('.csv'):
             df = pd.read_csv(uploaded_file)
         else:
             df = pd.read_excel(uploaded_file)
-        
-        # Basic validations
         if df.empty:
             raise ValueError("The uploaded file is empty")
         if df.columns.duplicated().any():
             raise ValueError("Duplicate column names found")
-        
-        # Check for missing values
         if df.isnull().any().any():
             st.warning("Warning: Dataset contains missing values. They will be handled automatically.")
-            df = df.fillna(df.mean())
-        
-        # Check data types
+            df = df.fillna(df.mean(numeric_only=True))
         numeric_cols = df.select_dtypes(include=[np.number]).columns
         if len(numeric_cols) == 0:
             raise ValueError("No numeric columns found in the dataset")
-        
         return df
     except Exception as e:
         raise ValueError(f"Error reading file: {str(e)}")
@@ -368,34 +320,28 @@ def validate_file(uploaded_file) -> pd.DataFrame:
 def generate_synthetic_data(n_samples: int = 1000, n_features: int = 4) -> pd.DataFrame:
     """Generate synthetic data with different distributions and relationships."""
     np.random.seed(42)
-    
-    # Generate features with different distributions
+    # Create a dictionary with fixed distributions
     features = {
         'normal': np.random.normal(0, 1, n_samples),
         'uniform': np.random.uniform(-2, 2, n_samples),
         'exponential': np.random.exponential(1, n_samples),
         'lognormal': np.random.lognormal(0, 0.5, n_samples)
     }
-    
-    # Create feature DataFrame
-    df = pd.DataFrame(features)
-    
-    # Generate target with mix of linear and non-linear relationships
+    # Select only the requested number of features (if n_features is less than available)
+    selected_keys = list(features.keys())[:min(n_features, len(features))]
+    df = pd.DataFrame({key: features[key] for key in selected_keys})
+    # Generate target with a mix of linear and non-linear relationships
     target = (
-        2.0 * df['normal']  # Linear relationship
-        - 1.5 * df['uniform']  # Linear relationship
-        + 0.5 * np.square(df['exponential'])  # Non-linear (quadratic)
-        + np.sin(df['lognormal'])  # Non-linear (sinusoidal)
-        + np.random.normal(0, 0.1, n_samples)  # Random noise
+        2.0 * df[selected_keys[0]] -
+        1.5 * (df[selected_keys[1]] if len(selected_keys) > 1 else 1) +
+        0.5 * (np.square(df[selected_keys[2]]) if len(selected_keys) > 2 else 1) +
+        np.sin(df[selected_keys[0]]) +
+        np.random.normal(0, 0.1, n_samples)
     )
-    
-    # Add target to DataFrame
     df['target'] = target
-    
-    # Rename columns to be more descriptive
-    df.columns = [f'feature{i+1}' if i < n_features else 'target' 
-                 for i in range(len(df.columns))]
-    
+    # Rename only the feature columns; leave target as "target"
+    rename_dict = {col: f'feature{i+1}' for i, col in enumerate(df.columns) if col != 'target'}
+    df.rename(columns=rename_dict, inplace=True)
     return df
 
 def create_native_shap_plot(
@@ -410,14 +356,11 @@ def create_native_shap_plot(
 ) -> bytes:
     """Create a native SHAP plot and return it as bytes."""
     plt.figure(figsize=figsize)
-    
-    # If custom labels are provided, create a copy of X with renamed columns
     if feature_labels:
         X = X.copy()
         X.columns = [feature_labels.get(col, col) for col in X.columns]
         if isinstance(shap_values, shap.Explanation):
             shap_values.feature_names = [feature_labels.get(name, name) for name in shap_values.feature_names]
-    
     try:
         if plot_type == "beeswarm":
             shap.plots.beeswarm(
@@ -438,7 +381,7 @@ def create_native_shap_plot(
                 show=False,
                 max_display=max_display or len(X.columns)
             )
-        else:  # Default to summary plot
+        else:
             shap.summary_plot(
                 shap_values.values if isinstance(shap_values, shap.Explanation) else shap_values,
                 X,
@@ -448,7 +391,6 @@ def create_native_shap_plot(
             )
     except Exception as e:
         st.error(f"Error creating SHAP plot: {str(e)}")
-        # Fallback to summary plot
         shap.summary_plot(
             shap_values.values if isinstance(shap_values, shap.Explanation) else shap_values,
             X,
@@ -456,10 +398,7 @@ def create_native_shap_plot(
             max_display=max_display or len(X.columns),
             plot_size=plot_size
         )
-    
     plt.title(title)
-    
-    # Save plot to bytes
     buf = io.BytesIO()
     plt.savefig(buf, format='png', bbox_inches='tight', dpi=300)
     plt.close()
@@ -475,28 +414,17 @@ def calculate_feature_importance(
         values = shap_values.values
     else:
         values = shap_values
-    
-    # Calculate mean absolute SHAP value for each feature
     importances = np.abs(values).mean(axis=0)
-    
-    # Create DataFrame with feature names and importance scores
     importance_df = pd.DataFrame({
         'Feature': feature_names,
         'Importance': importances
     })
-    
-    # Sort by importance
     importance_df = importance_df.sort_values('Importance', ascending=False)
-    
-    # Calculate relative importance (percentage)
     importance_df['Relative Importance (%)'] = (
         importance_df['Importance'] / importance_df['Importance'].sum() * 100
     )
-    
-    # Round numeric columns
     importance_df['Importance'] = importance_df['Importance'].round(4)
     importance_df['Relative Importance (%)'] = importance_df['Relative Importance (%)'].round(2)
-    
     return importance_df
 
 def process_batch_files(
@@ -507,16 +435,13 @@ def process_batch_files(
     """Process multiple files with shared settings."""
     results = []
     n_files = len(files)
-    
     for idx, file in enumerate(files):
         try:
             if progress_callback:
                 progress_callback(idx / n_files, f"Processing {file.name}")
-            
             df = validate_file(file)
             X = df.drop(columns=[settings['target_column']])
             y = df[settings['target_column']]
-            
             shap_values, _ = calculate_shap_values(
                 X=X,
                 y=y,
@@ -524,21 +449,38 @@ def process_batch_files(
                 model_type=settings['model_type'],
                 task_type=settings['task_type']
             )
-            
             fig = create_shap_plot(
                 shap_values=shap_values,
-                X=X,
+                X_sample=X,
                 title=f"{settings['title']} - {file.name}",
-                **{k: v for k, v in settings.items() if k not in ['title', 'model_type', 'task_type', 'target_column', 'n_samples']}
+                height=settings.get('height', 600),
+                width=settings.get('width', 800),
+                marker_size=settings.get('marker_size', 8),
+                marker_opacity=settings.get('marker_opacity', 0.6),
+                colorscale=settings.get('colorscale', "RdBu"),
+                custom_colors=settings.get('custom_colors', None),
+                show_grid=settings.get('show_grid', True),
+                show_legend=settings.get('show_legend', True),
+                legend_position=settings.get('legend_position', "right"),
+                show_confidence=settings.get('show_confidence', False),
+                cluster_features=settings.get('cluster_features', False),
+                n_clusters=settings.get('n_clusters', 3),
+                layout=settings.get('layout', "vertical"),
+                axis_config=settings.get('axis_config', None),
+                background_color=settings.get('background_color', "white"),
+                font_sizes=settings.get('font_sizes', None),
+                grid_style=settings.get('grid_style', None),
+                zoom_level=settings.get('zoom_level', None),
+                hover_template=settings.get('hover_template', None),
+                feature_labels=settings.get('feature_labels', None),
+                simplified=settings.get('simplified', False)
             )
-            
             results.append({
                 'filename': file.name,
                 'figure': fig,
                 'success': True,
                 'error': None
             })
-            
         except Exception as e:
             results.append({
                 'filename': file.name,
@@ -546,43 +488,30 @@ def process_batch_files(
                 'success': False,
                 'error': str(e)
             })
-        
         if progress_callback and idx == n_files - 1:
             progress_callback(1.0, "Processing complete")
-    
     return results
 
 def validate_custom_model(model: Any) -> bool:
     """Validate that the custom model has required methods."""
     required_methods = ['predict']
-    
     for method in required_methods:
         if not hasattr(model, method):
             raise ValueError(f"Custom model must have '{method}' method")
-    
     return True
 
 def load_model(model_file) -> Any:
     """Load and validate a model from a pickle or joblib file."""
     try:
-        # Try to determine file type from extension
         file_extension = model_file.name.lower().split('.')[-1]
-        
-        # Read the file content
         file_content = model_file.read()
-        
         if file_extension in ['pkl', 'pickle']:
-            # Load pickle file
             model = pickle.loads(file_content)
         elif file_extension in ['joblib']:
-            # Load joblib file
             model = joblib.load(io.BytesIO(file_content))
         else:
             raise ValueError("Unsupported file format. Please use .pkl, .pickle, or .joblib files.")
-        
-        # Validate model
         validate_custom_model(model)
-        
         return model
     except Exception as e:
         raise ValueError(f"Error loading model: {str(e)}")
@@ -594,33 +523,23 @@ def calculate_shap_values_custom_model(
     task_type: str = 'regression'
 ) -> Tuple[shap.Explanation, Optional[np.ndarray]]:
     """Calculate SHAP values using a custom pre-trained model."""
-    # Sample data for SHAP calculation if necessary
     if n_samples < len(X):
         X_sample = X.sample(n=n_samples, random_state=42)
     else:
         X_sample = X.copy()
-    
     try:
-        # Try to determine if it's a tree-based model
-        is_tree_model = hasattr(model, 'estimators_') or hasattr(model, 'trees_') or type(model).__name__.lower().find('tree') != -1
-        
+        is_tree_model = hasattr(model, 'estimators_') or hasattr(model, 'trees_') or (type(model).__name__.lower().find('tree') != -1)
         if is_tree_model:
             explainer = shap.TreeExplainer(model)
         else:
-            # For other model types, use KernelExplainer
             background = shap.kmeans(X, 10)
-            predict_fn = (model.predict_proba if task_type == 'classification' and hasattr(model, 'predict_proba') 
-                         else model.predict)
+            predict_fn = model.predict_proba if task_type == 'classification' and hasattr(model, 'predict_proba') else model.predict
             explainer = shap.KernelExplainer(predict_fn, background)
-        
         shap_values = explainer(X_sample)
-        
-        # Handle classification tasks
         if task_type == 'classification':
             if isinstance(shap_values, list):
-                shap_values = shap_values[1]  # For binary classification
+                shap_values = shap_values[1]
             elif hasattr(shap_values, 'values') and shap_values.values.ndim > 2:
-                # For multiclass, select the class with the highest probability
                 if hasattr(model, 'predict_proba'):
                     class_idx = np.argmax(model.predict_proba(X_sample), axis=1)
                 else:
@@ -631,12 +550,8 @@ def calculate_shap_values_custom_model(
                     data=shap_values.data,
                     feature_names=shap_values.feature_names
                 )
-        
-        # Optional: compute standard deviation (disabled by default)
         std_vals = None
-        
         return shap_values, std_vals
-    
     except Exception as e:
         raise ValueError(f"Error calculating SHAP values: {str(e)}")
 
@@ -647,27 +562,24 @@ def process_data_chunk(chunk: pd.DataFrame, explainer: Any) -> np.ndarray:
 
 def cleanup_memory():
     """Clean up memory after heavy computations."""
-    import gc
     gc.collect()
-    if hasattr(st.session_state, 'shap_values'):
-        del st.session_state.shap_values
-    if hasattr(st.session_state, 'model'):
-        del st.session_state.model
+    if 'shap_values' in st.session_state:
+        del st.session_state['shap_values']
+    if 'model' in st.session_state:
+        del st.session_state['model']
 
 def check_dependencies():
     """Check if all required dependencies are installed with correct versions."""
     try:
-        import pkg_resources
-        
         required = {
             'streamlit': '1.24.0',
             'shap': '0.41.0',
             'plotly': '5.13.0'
         }
-        
         for package, min_version in required.items():
             installed = pkg_resources.get_distribution(package).version
             if pkg_resources.parse_version(installed) < pkg_resources.parse_version(min_version):
                 st.warning(f"{package} version {min_version} or higher required. Found version {installed}")
     except Exception as e:
         st.warning(f"Could not verify package versions: {str(e)}")
+
