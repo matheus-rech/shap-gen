@@ -163,17 +163,18 @@ def calculate_shap_values(
         progress_bar.empty()
         status_text.empty()
 
+@st.cache_data
 def create_shap_plot(
-    shap_values: shap.Explanation,
+    _shap_values: shap.Explanation,
     X_sample: pd.DataFrame,
-    std_vals: np.ndarray = None,
+    std_vals: Optional[np.ndarray] = None,
     title: str = "SHAP Values Distribution",
     height: int = 600,
     width: int = 800,
     marker_size: int = 8,
     marker_opacity: float = 0.6,
     colorscale: str = "RdBu",
-    custom_colors: Dict[str, str] = None,
+    custom_colors: Optional[Dict[str, str]] = None,
     show_grid: bool = True,
     show_legend: bool = True,
     legend_position: str = "right",
@@ -181,28 +182,28 @@ def create_shap_plot(
     cluster_features: bool = False,
     n_clusters: int = 3,
     layout: str = "vertical",
-    axis_config: Dict[str, Any] = None,
+    axis_config: Optional[Dict[str, Any]] = None,
     background_color: str = "white",
-    font_sizes: Dict[str, int] = None,
-    grid_style: Dict[str, Any] = None,
-    zoom_level: float = None,
-    hover_template: str = None,
-    feature_labels: Dict[str, str] = None,
-    simplified: bool = False
+    font_sizes: Optional[Dict[str, int]] = None,
+    grid_style: Optional[Dict[str, Any]] = None,
+    zoom_level: Optional[float] = None,
+    hover_template: Optional[str] = None,
+    feature_labels: Optional[Dict[str, str]] = None
 ) -> go.Figure:
     """Create an interactive SHAP plot using Plotly."""
+    # Use a local variable for further processing
+    shap_values = _shap_values
+
+    # Validate inputs
     if height <= 0 or width <= 0:
         raise ValueError("Plot dimensions must be positive")
     if marker_size <= 0:
         raise ValueError("Marker size must be positive")
     
-    # Use custom labels if provided
-    if feature_labels:
-        feature_names = [feature_labels.get(col, col) for col in X_sample.columns]
-    else:
-        feature_names = X_sample.columns.tolist()
+    # Determine feature names using custom labels if provided
+    feature_names = [feature_labels.get(col, col) for col in X_sample.columns] if feature_labels else X_sample.columns.tolist()
     
-    # Handle feature clustering or sorting by importance
+    # Handle feature clustering or sort features by importance
     if cluster_features:
         cluster_labels = cluster_features_fn(shap_values.values, n_clusters)
         sorted_indices = np.argsort(cluster_labels)
@@ -210,7 +211,7 @@ def create_shap_plot(
         feature_importance = np.abs(shap_values.values).mean(0)
         sorted_indices = np.argsort(feature_importance)
     
-    # Reorder shap_values and feature names
+    # Reorder shap_values and feature names based on sorted indices
     shap_values = shap.Explanation(
         values=shap_values.values[:, sorted_indices],
         base_values=shap_values.base_values,
@@ -219,9 +220,12 @@ def create_shap_plot(
     )
     feature_names = [feature_names[i] for i in sorted_indices]
     
+    # Create the Plotly figure and add scatter traces for each feature
     fig = go.Figure()
     for idx, feature in enumerate(feature_names):
         shap_vals = shap_values.values[:, idx]
+        
+        # Configure error bars if confidence intervals are enabled
         error_x = None
         if show_confidence and std_vals is not None:
             error_x = {
@@ -230,10 +234,13 @@ def create_shap_plot(
                 'visible': True,
                 'color': 'rgba(0,0,0,0.3)'
             }
+        
+        # Set marker colors using custom colors if provided
         if custom_colors:
             marker_color = [custom_colors['positive'] if v > 0 else custom_colors['negative'] for v in shap_vals]
         else:
             marker_color = shap_vals
+        
         fig.add_trace(go.Scatter(
             x=shap_vals,
             y=[feature] * len(shap_vals),
@@ -251,6 +258,10 @@ def create_shap_plot(
             showlegend=False
         ))
     
+    # Perform garbage collection once after processing all traces
+    gc.collect()
+    
+    # Update layout settings for the figure
     layout_args = {
         'title': title,
         'height': height,
@@ -264,6 +275,7 @@ def create_shap_plot(
         layout_args['font'] = font_sizes
     fig.update_layout(**layout_args)
     
+    # Update x-axis settings with grid, zoom, and any additional configuration
     xaxis_args = {
         'showgrid': show_grid,
         'gridwidth': grid_style.get('width', 1) if grid_style else 1,
@@ -281,17 +293,8 @@ def create_shap_plot(
     fig.update_xaxes(**xaxis_args)
     fig.update_yaxes(showgrid=False)
     
-    if simplified:
-        feature_importance = np.abs(shap_values.values).mean(0)
-        top_features_idx = np.argsort(feature_importance)[-10:]
-        shap_values = shap.Explanation(
-            values=shap_values.values[:, top_features_idx],
-            base_values=shap_values.base_values,
-            data=shap_values.data[:, top_features_idx],
-            feature_names=[feature_names[i] for i in top_features_idx]
-        )
-    gc.collect()
     return fig
+
 
 @st.cache_data(ttl=3600)
 def validate_file(uploaded_file) -> pd.DataFrame:
