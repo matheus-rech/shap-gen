@@ -624,6 +624,3 @@ if uploaded_file is not None:
                                     marker=dict(color=feature_importance["importance"], colorscale=color_scheme)
                                 ))
                             st.plotly_chart(fig, use_container_width=True)
-
-                except Exception as e:
-                    st.error(f"Error generating feature importance: {str(e)}")
