@@ -59,7 +59,7 @@ with st.sidebar:
         5. Download visualizations
     """)
 
-# Data loading options
+# Data loading options in the sidebar
 with st.sidebar:
     st.subheader("Data Options")
 
@@ -116,11 +116,12 @@ with st.sidebar:
 # Main content of the app
 st.title("SHAP Plot Generator")
 
-# File upload section for CSV or Excel files
+# File upload section for CSV or Excel files, with a unique key
 uploaded_file = st.file_uploader(
     "Upload your dataset (CSV or Excel)", 
     type=['csv', 'xlsx'],
-    help="Upload a CSV or Excel file containing your feature data"
+    help="Upload a CSV or Excel file containing your feature data",
+    key="dataset_file_uploader"
 )
 
 MAX_FILE_SIZE = 200 * 1024 * 1024  # 200MB limit
@@ -140,12 +141,13 @@ if uploaded_file is not None:
     except Exception as e:
         st.error(f"Error processing uploaded file: {str(e)}")
 
-# **New** universal data preview logic:
+# Universal data preview logic
 if st.session_state.get('data') is not None:
     st.subheader("Data Preview")
     st.dataframe(st.session_state['data'].head(), use_container_width=True)
 else:
     st.info("Please upload a file or generate synthetic data to begin.")
+
 
 # Display a preview of the data
 if st.session_state.get('data') is not None:
