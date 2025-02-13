@@ -58,10 +58,8 @@ with st.sidebar:
         4. Generate SHAP plots
         5. Download visualizations
     """)
-    
-# Data loading options
 
-    
+# Data loading options
 with st.sidebar:
     st.subheader("Data Options")
 
@@ -132,13 +130,6 @@ def validate_file_size(file):
     if file.size > MAX_FILE_SIZE:
         raise ValueError(f"File size exceeds {MAX_FILE_SIZE/1024/1024}MB limit")
 
-# Existing file uploader logic
-uploaded_file = st.file_uploader(
-    "Upload your dataset (CSV or Excel)", 
-    type=['csv', 'xlsx'],
-    help="Upload a CSV or Excel file containing your feature data"
-)
-
 if uploaded_file is not None:
     try:
         validate_file_size(uploaded_file)
@@ -156,8 +147,6 @@ if st.session_state.get('data') is not None:
 else:
     st.info("Please upload a file or generate synthetic data to begin.")
 
-    
-        
 # Display a preview of the data
 if st.session_state.get('data') is not None:
     df = st.session_state['data']
@@ -415,7 +404,7 @@ if st.session_state.get('data') is not None:
                         f"Label for {feature}",
                         value="",
                         key=f"label_{feature}",
-                        help=f"Enter new label for {feature}"
+                        help=f"Enter new label for  {feature}"
                     )
                     if new_label:
                         feature_labels[feature] = new_label
