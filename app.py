@@ -475,10 +475,10 @@ if st.session_state.get('data') is not None:
                         # Download buttons for interactive plot as HTML and PNG
                         dl_col1, dl_col2 = st.columns(2)
                         with dl_col1:
+                            buffer = io.StringIO()
                             fig.write_html(buffer)
                             html_bytes = buffer.getvalue().encode()
                             st.download_button(
-                                label="Download Plot as HTML",
                                 data=html_bytes,
                                 file_name="shap_plot.html",
                                 mime="text/html"
