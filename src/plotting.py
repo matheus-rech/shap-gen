@@ -16,7 +16,7 @@ def cluster_features_fn(shap_values: np.ndarray, n_clusters: int = 3) -> np.ndar
     cluster_labels = kmeans.fit_predict(feature_patterns)
     return cluster_labels
 
-@st.cache_data
+@st.cache_data(hash_funcs={shap.Explanation: lambda _: None})
 def create_shap_plot(
     _shap_values: shap.Explanation,
     X_sample: pd.DataFrame,
@@ -247,4 +247,3 @@ def calculate_feature_importance(
     importance_df['Relative Importance (%)'] = importance_df['Relative Importance (%)'].round(2)
     
     return importance_df
-

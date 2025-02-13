@@ -10,7 +10,8 @@ from src.utils import (
     process_batch_files,
     load_model,
     check_dependencies,
-    cleanup_memory
+    cleanup_memory,
+    calculate_shap_values_custom_model
 )
 from src.plotting import (
     create_shap_plot,
@@ -474,7 +475,6 @@ if st.session_state.get('data') is not None:
                         # Download buttons for interactive plot as HTML and PNG
                         dl_col1, dl_col2 = st.columns(2)
                         with dl_col1:
-                            buffer = io.StringIO()
                             fig.write_html(buffer)
                             html_bytes = buffer.getvalue().encode()
                             st.download_button(
